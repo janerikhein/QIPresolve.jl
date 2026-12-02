@@ -3,6 +3,41 @@
 [![Build Status](https://github.com/janerikhein/QIPresolve.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/janerikhein/QIPresolve.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/janerikhein/QIPresolve.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/janerikhein/QIPresolve.jl)
 
+## Export parity systems for Bosphorus
+
+```sh
+julia --project=. scripts/export_lattice_parity_anf.jl
+bosphorus results/lattice_parity_anf/parity.anf
+```
+
+This generates an exact Laman lattice embedding with 51 vertices (50 free),
+sampling radius 50 and seed 1, then applies full parity presolving (mod 2,
+applicable mod 4, and pattern rewrites). Use `--help` to change the vertex count,
+radius, seed, anchors, or output directory. With zero anchors the graph center
+is fixed at the origin.
+
+The output directory contains the original and presolved LP models, `parity.anf`,
+`variables.csv`, and `run_info.txt`. Each ANF line is implicitly equal to zero
+over GF(2), using `+` for XOR, `*` for AND, and `1` for the right-hand-side bit.
+ANF variables are contiguous from `x(0)` and represent the presolved integer
+variables modulo 2; their names and bounds are recorded in the variable map.
+The exported system contains the remaining mod-2 and applicable mod-4 equations
+derived from the presolved model. It is a necessary parity relaxation of the
+integer embedding problem.
+
+A randomized QIP example with 100 integer variables, 100 quadratic equalities,
+and seed 42 can be generated with:
+
+```sh
+julia --project=. scripts/export_random_qip_parity_anf.jl
+```
+
+This writes to `results/random_qip_parity_anf/`, including
+`qip_reduced_parity.anf` with QIPresolve's internally reduced parity rows. The
+script verifies that another full parity pass makes no changes. Its optional
+positional arguments are `nvars ncons seed output_dir`; the complete generation
+parameters are saved in `run_info.toml`.
+
 ## Presolve strategy comparison
 
 Run all instances listed in the main benchmark directory:
