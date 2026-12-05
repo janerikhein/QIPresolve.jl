@@ -1,25 +1,14 @@
-Components to implement
+Task: Add an option for using Boshorus in place of the existing parity propagation / xor-matrix implementation
 
-Reader & Writer
-
-- LP file Reader
-- LP file Writer
-
-Connectors
-
-- SCIP connector as plugin
-
-
-Main source features
-
-- Utilize sparse matrices as main matrix format
-- For parity reductions utilize preclustering into independent Components
-- also implement basic probing 
-    - identify infeasibility in subproblem -> fix parity in main    
-    - identify fixed parity in subproblem -> add implication in main
-- also implement primal heuristic mode
-    - diving mode: for each literal consider reachable literals and score them based on parity occurence.
-    - fix highest scoring literal to 1 and propagate changes 
-
+implementation notes:
+    (1) implent a abstract ParityBackend that the existing parity model is a subtype of
+    (2) add a toggle for whcih backend is used
+    (3) add support for using Bosphorus as anothe roption for a backend
+        - Bosphorus should replace all logic revolving around parity constraints/propagation/etc
+        - make implementation file-based/calling subprocess (binary is in /ext)
+        - ensure that file is persisted and updated accordingly between iterations
+        - one bosphorus run should correspond to each iteration of the parit algorithm
+        - implcications still valid should be persisted between iterations (like in the existing model)
+        
 
  

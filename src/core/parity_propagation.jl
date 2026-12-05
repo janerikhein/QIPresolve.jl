@@ -40,7 +40,7 @@ Store the union-find and implication-graph state used for parity propagation.
 This structure tracks literal representatives, SCC labels, pending fixings and
 substitutions, and the condensed implication graph across propagation passes.
 """
-mutable struct PropagationManager
+mutable struct PropagationManager <: ParityBackend
     nvars::Int
     nreps::Int
 

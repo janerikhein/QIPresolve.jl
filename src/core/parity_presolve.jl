@@ -380,15 +380,13 @@ end
 
 Execute one parity presolve phase on a quadratic model.
 
-Normalize `model` without aggregating parallel constraints, seed the implication
-graph from binary row bounds, and build a parity model for each independent set
-of XOR rows. Eliminate rows within each block and
-propagate deductions through the shared manager. Apply variable fixes and
-pattern rewrites to the QP, then normalize again without aggregation.
+Normalize `model` without aggregating parallel constraints. Give the selected
+backend parity rows and implications from binary bounds, apply its deductions
+as variable fixes and pattern rewrites, then normalize again without aggregation.
 
 # Arguments
 - `model`: Quadratic model mutated in place.
-- `propagator`: Propagation manager reused across phases.
+- `propagator`: Native propagation manager or file-backed Bosphorus session.
 - `postsolver`: Optional `ParityPostsolver` updated to preserve reconstruction
   data for later postsolve.
 - `parity_strategy`: One of `:mod2_basic`, `:mod4_basic`, or `:full`.
@@ -411,7 +409,7 @@ pattern rewrites to the QP, then normalize again without aggregation.
 """
 function parity_presolve_phase!(
     model::QPModel,
-    propagator::PropagationManager,
+    propagator::ParityBackend,
     postsolver::Union{Nothing, ParityPostsolver} = nothing;
     parity_strategy = DEFAULT_PRESOLVE_PARITY_STRATEGY,
 )
@@ -421,16 +419,23 @@ function parity_presolve_phase!(
     normalization_changed = _normalize_model!(model, postsolver; propagator, aggregate_parallel = false)
     model.infeasible && return normalization_changed
 
+    rewritten = _run_parity_backend!(propagator, model, postsolver, parity_strategy)
+    model.infeasible && return normalization_changed
+    post_changed = _normalize_model!(model, postsolver; propagator, aggregate_parallel = false)
+    return normalization_changed || rewritten || post_changed
+end
+
+function _run_parity_backend!(propagator::PropagationManager, model, postsolver, parity_strategy)
     _seed_binary_implications!(propagator, model)
     if propagator.infeasible
         model.infeasible = true
-        return normalization_changed
+        return false
     end
     builders = _parity_builders(model, parity_strategy)
     blocks = _build_parity_blocks!(builders, propagator)
     if isnothing(blocks) || !_reduce_parity_blocks!(blocks, propagator, parity_strategy)
         model.infeasible = true
-        return normalization_changed
+        return false
     end
     parities_fixed = fix_parities!(model, propagator, postsolver)
     patterns_rewritten = fix_parity_patterns!(model, propagator, postsolver)
@@ -438,22 +443,24 @@ function parity_presolve_phase!(
     # that reuse their variable IDs.
     finalize_phase!(propagator)
 
-    post_changed = _normalize_model!(model, postsolver; propagator, aggregate_parallel = false)
-    return normalization_changed || parities_fixed || patterns_rewritten || post_changed
+    return parities_fixed || patterns_rewritten
 end
 
 """
-    parity_presolve!(model, postsolver=nothing; parity_strategy=:full, max_parity_phases=100)
+    parity_presolve!(model, postsolver=nothing; parity_backend=:native, parity_strategy=:full, max_parity_phases=100)
     parity_presolve!(model, propagator, postsolver=nothing; parity_strategy=:full, max_parity_phases=100)
 
 Run parity presolve up to the configured phase limit.
 
 Stop when a phase reports no changes, detects infeasibility, or reaches the phase
-limit. A fresh propagation manager is allocated unless `propagator` is supplied.
+limit. With `parity_backend=:bosphorus`, simplify ANF in one external process
+per phase; reuse the simplified equations until the run ends. The default
+native backend allocates a fresh propagation manager unless one is supplied.
 
 # Arguments
 - `model`: Quadratic model mutated in place.
-- `propagator`: Optional propagation manager reused across phases.
+- `propagator`: Optional backend session reused across phases.
+- `parity_backend`: Select `:native` or `:bosphorus` when no session is supplied.
 - `postsolver`: Optional `ParityPostsolver` that records reconstruction data
   across all phases.
 - `max_parity_phases`: Maximum number of phases, including the convergence check. Zero skips parity.
@@ -465,7 +472,7 @@ limit. A fresh propagation manager is allocated unless `propagator` is supplied.
 
 # Side Effects
 - Mutates `model`.
-- Allocates and mutates an internal `PropagationManager` unless one is supplied.
+- Creates and updates backend state unless a session is supplied.
 - May mutate `postsolver` when it is provided.
 
 # Notes
@@ -479,20 +486,18 @@ function parity_presolve!(
     model::QPModel,
     postsolver::Union{Nothing, ParityPostsolver} = nothing;
     parity_strategy = DEFAULT_PRESOLVE_PARITY_STRATEGY,
+    parity_backend = DEFAULT_PRESOLVE_PARITY_BACKEND,
     max_parity_phases::Integer = DEFAULT_MAX_PARITY_PHASES,
 )
-    return parity_presolve!(
-        model,
-        PropagationManager(VarId[]),
-        postsolver;
-        parity_strategy = parity_strategy,
-        max_parity_phases = max_parity_phases,
-    )
+    name = _normalize_parity_backend(parity_backend)
+    return _with_parity_backend(name, !model.infeasible && max_parity_phases > 0) do backend
+        parity_presolve!(model, backend, postsolver; parity_strategy, max_parity_phases)
+    end
 end
 
 function parity_presolve!(
     model::QPModel,
-    propagator::PropagationManager,
+    propagator::ParityBackend,
     postsolver::Union{Nothing, ParityPostsolver} = nothing;
     parity_strategy = DEFAULT_PRESOLVE_PARITY_STRATEGY,
     max_parity_phases::Integer = DEFAULT_MAX_PARITY_PHASES,

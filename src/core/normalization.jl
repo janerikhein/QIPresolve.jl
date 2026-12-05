@@ -211,6 +211,12 @@ function _tighten_singleton_constraint!(model::QPModel, con::Constraint)
     return true
 end
 
+function _record_removed_bit!(manager::PropagationManager, vid, odd)
+    haskey(manager.lit_to_pos, VarLit(vid, false)) || return
+    lit = _lit_for_value(vid, odd)
+    add_implication!(manager, negated(lit), lit)
+end
+
 function _fix_vars_and_singletons!(model::QPModel, postsolver::Union{Nothing, ParityPostsolver}, propagator = nothing)
     model.infeasible && return false
 
@@ -229,11 +235,7 @@ function _fix_vars_and_singletons!(model::QPModel, postsolver::Union{Nothing, Pa
     for var_id in fixed_var_ids
         haskey(model.vars, var_id) || continue
         var = model.vars[var_id]
-        if propagator !== nothing && haskey(propagator.lit_to_pos, VarLit(var_id, false))
-            # The removed value can still imply a parity on a surviving variable.
-            lit = _lit_for_value(var_id, isodd(var.lb))
-            add_implication!(propagator, negated(lit), lit)
-        end
+        propagator === nothing || _record_removed_bit!(propagator, var_id, isodd(var.lb))
         postsolver !== nothing && register_fixed_var!(postsolver, var_id, var.lb)
         var_bound_shift!(model, var_id, var.lb)
         @assert model.vars[var_id].lb == model.vars[var_id].ub == 0.0
@@ -513,7 +515,7 @@ end
 function _normalize_model!(
         model::QPModel,
         postsolver::Union{Nothing, ParityPostsolver};
-        propagator::Union{Nothing, PropagationManager} = nothing,
+        propagator::Union{Nothing, ParityBackend} = nothing,
         remove_fixed_vars::Bool = true,
         standardize_binaries::Bool = true,
         fold_binary_diagonal::Bool = true,

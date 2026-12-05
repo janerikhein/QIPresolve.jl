@@ -16,6 +16,7 @@ module PresolvingCore
 
 using ..PresolveConfig:
     DEFAULT_MAX_PARITY_PHASES,
+    DEFAULT_PRESOLVE_PARITY_BACKEND,
     DEFAULT_PRESOLVE_PARITY_STRATEGY,
     DEFAULT_PRESOLVE_RESIDUE_STRATEGY,
     DEFAULT_PRESOLVE_RESIDUE_THRESHOLD,
@@ -34,6 +35,7 @@ include("binary_implications.jl")
 include("normalization.jl")
 include("residue_propagation.jl")
 include("xor_model.jl")
+include("bosphorus.jl")
 include("parity_presolve.jl")
 include("presolve.jl")
 

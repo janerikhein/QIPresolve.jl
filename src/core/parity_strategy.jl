@@ -1,3 +1,14 @@
+"""Backend for representing and reducing a parity system."""
+abstract type ParityBackend end
+
+function _normalize_parity_backend(backend)
+    if backend isa Union{Symbol, AbstractString}
+        name = Symbol(lowercase(strip(String(backend))))
+        name in (:native, :bosphorus) && return name
+    end
+    throw(ArgumentError("Invalid parity_backend: $(repr(backend)). Expected :native or :bosphorus."))
+end
+
 const _VALID_PARITY_STRATEGIES = (:mod2_basic, :mod4_basic, :full)
 
 function _parity_strategy_error(parity_strategy)

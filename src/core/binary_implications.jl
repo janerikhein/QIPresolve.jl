@@ -61,7 +61,7 @@ function _seed_binary_bound!(manager, terms, slack, lower::Bool)
 end
 
 """Seed unit and binary clauses implied by the bounds of normalized all-binary rows."""
-function _seed_binary_implications!(manager::PropagationManager, model::QPModel)
+function _seed_binary_implications!(manager::ParityBackend, model::QPModel)
     for con in model.cons
         ids = vars(con)
         length(ids) >= 2 && all(id -> is_binary(model.vars[id]), ids) || continue

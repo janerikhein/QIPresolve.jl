@@ -27,7 +27,7 @@ Store the parity-system representation used during parity presolve.
 - `pivots`: Stored pivot choice for each row, or `nothing` when unpivoted.
 - `infeasible`: Whether the parity system has derived infeasibility.
 """
-mutable struct ParityModel
+mutable struct ParityModel <: ParityBackend
     var_id_to_pos::Dict{VarId, Int}
     pos_to_var_id::Vector{Int}
     cons::Vector{XorConstraint}

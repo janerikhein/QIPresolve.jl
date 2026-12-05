@@ -197,23 +197,26 @@ function fix_parities!(
         val = fixed_value(propagator, lit.vid)
         val === nothing && continue
 
-        offset = val ? 1.0 : 0.0
-        var = model.vars[lit.vid]
-        if !isfinite(var.lb) || !isfinite(var.ub)
-            _unbounded_parity_rewrite_fits(model, (lit.vid,)) || continue
-        end
-        new_lb = ceil((ceil(var.lb) - offset) / 2.0)
-        new_ub = floor((floor(var.ub) - offset) / 2.0)
-        new_lb == 0.0 && (new_lb = 0.0)
-        new_ub == 0.0 && (new_ub = 0.0)
-
-        postsolver !== nothing && append_fixed_bit!(postsolver, lit.vid, val)
-        affine_transform!(model, lit.vid, 2.0, offset)
-        set_var_bounds!(model, lit.vid, new_lb, new_ub)
-        changed = true
+        changed |= _rewrite_fixed_bit!(model, lit.vid, val, postsolver)
     end
-
     return changed
+end
+
+function _rewrite_fixed_bit!(model, vid, val, postsolver)
+    offset = val ? 1.0 : 0.0
+    var = model.vars[vid]
+    if !isfinite(var.lb) || !isfinite(var.ub)
+        _unbounded_parity_rewrite_fits(model, (vid,)) || return false
+    end
+    new_lb = ceil((ceil(var.lb) - offset) / 2.0)
+    new_ub = floor((floor(var.ub) - offset) / 2.0)
+    new_lb == 0.0 && (new_lb = 0.0)
+    new_ub == 0.0 && (new_ub = 0.0)
+
+    postsolver !== nothing && append_fixed_bit!(postsolver, vid, val)
+    affine_transform!(model, vid, 2.0, offset)
+    set_var_bounds!(model, vid, new_lb, new_ub)
+    return true
 end
 
 
@@ -306,54 +309,59 @@ function fix_parity_patterns!(
         length(component_positions) >= 2 || continue
 
         component_lits = [propagator.pos_to_lit[pos] for pos in component_positions]
-        all(haskey(model.vars, lit.vid) for lit in component_lits) || continue
-        if any(lit -> !isfinite(model.vars[lit.vid].lb) || !isfinite(model.vars[lit.vid].ub), component_lits)
-            _unbounded_parity_rewrite_fits(model, [lit.vid for lit in component_lits]) || continue
-        end
-        @assert length(unique(lit.vid for lit in component_lits)) == length(component_lits)
-
-        b_scc = add_var!(model, IntVar(0.0, 1.0))
-        postsolver !== nothing && ensure_tracked_var!(postsolver, b_scc)
-
-        for lit in component_lits
-            var = model.vars[lit.vid]
-            e_lo = ceil(ceil(var.lb) / 2.0)
-            e_hi = floor(floor(var.ub) / 2.0)
-            o_lo = ceil((ceil(var.lb) - 1.0) / 2.0)
-            o_hi = floor((floor(var.ub) - 1.0) / 2.0)
-
-            if lit.neg
-                l0, u0 = o_lo, o_hi
-                l1, u1 = e_lo, e_hi
-                postsolver !== nothing && append_binary_bit!(postsolver, lit.vid, b_scc; negated = true)
-                lin_transform!(model, lit.vid, b_scc, 2.0, -1.0; c = 1.0)
-            else
-                l0, u0 = e_lo, e_hi
-                l1, u1 = o_lo, o_hi
-                postsolver !== nothing && append_binary_bit!(postsolver, lit.vid, b_scc)
-                lin_transform!(model, lit.vid, b_scc, 2.0, 1.0)
-            end
-
-            new_lb = min(l0, l1)
-            new_ub = max(u0, u1)
-            new_lb == 0.0 && (new_lb = 0.0)
-            new_ub == 0.0 && (new_ub = 0.0)
-
-            if isfinite(new_lb) && isfinite(new_ub)
-                m = max(0.0, u0 - l1, u1 - l0)
-                add_constraint!(model, lin_expr([(1.0, lit.vid), (m, b_scc)]), l0, u1 + m)
-                add_constraint!(model, lin_expr([(1.0, lit.vid), (-m, b_scc)]), l1 - m, u0)
-            elseif l0 != l1
-                add_constraint!(model, lin_expr([(1.0, lit.vid), (l0 - l1, b_scc)]), l0, Inf)
-            elseif u0 != u1
-                add_constraint!(model, lin_expr([(1.0, lit.vid), (u0 - u1, b_scc)]), -Inf, u0)
-            end
-            set_var_bounds!(model, lit.vid, new_lb, new_ub)
-        end
-
+        b_scc = _rewrite_parity_pattern!(model, component_lits, postsolver)
+        isnothing(b_scc) && continue
         substitute_scc_by_new_var!(propagator, scc_vid, b_scc)
         changed = true
     end
-
     return changed
+end
+
+function _rewrite_parity_pattern!(model, component_lits, postsolver)
+    all(haskey(model.vars, lit.vid) for lit in component_lits) || return nothing
+    if any(lit -> !isfinite(model.vars[lit.vid].lb) || !isfinite(model.vars[lit.vid].ub), component_lits)
+        _unbounded_parity_rewrite_fits(model, [lit.vid for lit in component_lits]) || return nothing
+    end
+    @assert length(unique(lit.vid for lit in component_lits)) == length(component_lits)
+
+    b_scc = add_var!(model, IntVar(0.0, 1.0))
+    postsolver !== nothing && ensure_tracked_var!(postsolver, b_scc)
+
+    for lit in component_lits
+        var = model.vars[lit.vid]
+        e_lo = ceil(ceil(var.lb) / 2.0)
+        e_hi = floor(floor(var.ub) / 2.0)
+        o_lo = ceil((ceil(var.lb) - 1.0) / 2.0)
+        o_hi = floor((floor(var.ub) - 1.0) / 2.0)
+
+        if lit.neg
+            l0, u0 = o_lo, o_hi
+            l1, u1 = e_lo, e_hi
+            postsolver !== nothing && append_binary_bit!(postsolver, lit.vid, b_scc; negated = true)
+            lin_transform!(model, lit.vid, b_scc, 2.0, -1.0; c = 1.0)
+        else
+            l0, u0 = e_lo, e_hi
+            l1, u1 = o_lo, o_hi
+            postsolver !== nothing && append_binary_bit!(postsolver, lit.vid, b_scc)
+            lin_transform!(model, lit.vid, b_scc, 2.0, 1.0)
+        end
+
+        new_lb = min(l0, l1)
+        new_ub = max(u0, u1)
+        new_lb == 0.0 && (new_lb = 0.0)
+        new_ub == 0.0 && (new_ub = 0.0)
+
+        if isfinite(new_lb) && isfinite(new_ub)
+            m = max(0.0, u0 - l1, u1 - l0)
+            add_constraint!(model, lin_expr([(1.0, lit.vid), (m, b_scc)]), l0, u1 + m)
+            add_constraint!(model, lin_expr([(1.0, lit.vid), (-m, b_scc)]), l1 - m, u0)
+        elseif l0 != l1
+            add_constraint!(model, lin_expr([(1.0, lit.vid), (l0 - l1, b_scc)]), l0, Inf)
+        elseif u0 != u1
+            add_constraint!(model, lin_expr([(1.0, lit.vid), (u0 - u1, b_scc)]), -Inf, u0)
+        end
+        set_var_bounds!(model, lit.vid, new_lb, new_ub)
+    end
+
+    return b_scc
 end

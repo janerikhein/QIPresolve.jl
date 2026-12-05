@@ -3,6 +3,23 @@
 [![Build Status](https://github.com/janerikhein/QIPresolve.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/janerikhein/QIPresolve.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/janerikhein/QIPresolve.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/janerikhein/QIPresolve.jl)
 
+## Choose a parity backend
+
+`presolve!(model)` uses the native Julia XOR backend. To use Bosphorus instead,
+place a compatible executable at `ext/bosphorus` in the package directory
+(tested with Bosphorus 4.1.0), give it execute permission, and call:
+
+```julia
+result = presolve!(model; parity_backend = :bosphorus)
+```
+
+Each parity phase runs the executable once as an ANF simplifier, not as a
+solver. The simplified equations, including implications, are reused across
+phases and residue passes in a private temporary directory removed at the end.
+With Bosphorus, `:mod2_basic` selects mod-2 equations; `:mod4_basic` and
+`:full` also select applicable mod-4 equations. Bosphorus controls propagation
+in all three cases. The native backend does not need the executable.
+
 ## Export parity systems for Bosphorus
 
 ```sh

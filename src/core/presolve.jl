@@ -19,7 +19,7 @@ function _residue_presolve_pass!(
         candidate_con_ids::Union{Nothing, Set{Int}},
         postsolver::Union{Nothing, ParityPostsolver} = nothing;
         treewidth_threshold::Integer,
-        propagator::Union{Nothing, PropagationManager} = nothing,
+        propagator::Union{Nothing, ParityBackend} = nothing,
     )
     model.infeasible && return (changed = false, tightened_to_equality = false, infeasible = true)
     changed = _normalize_model!(model, postsolver; propagator)
@@ -40,7 +40,7 @@ function _residue_presolve_pass!(
 end
 
 """
-    presolve!(model; enable_parity=true, enable_residue=true, parity_strategy,
+    presolve!(model; enable_parity=true, enable_residue=true, parity_strategy, parity_backend,
               max_parity_phases, residue_strategy, residue_threshold, treewidth_threshold)
 
 Run the combined parity and residue presolve pipeline.
@@ -49,6 +49,9 @@ The pass mutates `model` in place, normalizes and symmetrizes constraints, and
 returns the reduced model with postsolve reconstruction data. Parity revisits
 binary implications and XOR rows after a residue pass changes the model. Keyword
 defaults are defined in `QIPresolve.PresolveConfig`.
+
+Choose `parity_backend=:native` (default) or `:bosphorus` to simplify parity
+constraints with the external `ext/bosphorus` executable once per phase.
 
 Set `enable_parity=false` or `enable_residue=false` to skip that reduction
 entirely, including its strategy validation. Shared
@@ -61,6 +64,7 @@ function presolve!(
         enable_parity::Bool = true,
         enable_residue::Bool = true,
         parity_strategy = DEFAULT_PRESOLVE_PARITY_STRATEGY,
+        parity_backend = DEFAULT_PRESOLVE_PARITY_BACKEND,
         max_parity_phases::Integer = DEFAULT_MAX_PARITY_PHASES,
         residue_strategy::Symbol = DEFAULT_PRESOLVE_RESIDUE_STRATEGY,
         residue_threshold::Integer = DEFAULT_PRESOLVE_RESIDUE_THRESHOLD,
@@ -68,6 +72,7 @@ function presolve!(
     )::PresolveResult
     max_parity_phases >= 0 || throw(ArgumentError("max_parity_phases must be nonnegative"))
     enable_parity && (parity_strategy = _normalize_parity_strategy(parity_strategy))
+    enable_parity && (parity_backend = _normalize_parity_backend(parity_backend))
     postsolver = ParityPostsolver(keys(model.vars))
     moduli = enable_residue ? _generate_residue_moduli(residue_strategy, residue_threshold) : Int[]
     model.infeasible && return PresolveResult(model, postsolver)
@@ -75,9 +80,15 @@ function presolve!(
     normalize!(model, postsolver)
     model.infeasible && return PresolveResult(model, postsolver)
 
-    propagator = PropagationManager(VarId[])
-
     remaining_phases = enable_parity ? max_parity_phases : 0
+    return _with_parity_backend(parity_backend, remaining_phases > 0) do backend
+        _presolve_rounds!(model, backend, postsolver, parity_strategy, remaining_phases,
+            enable_residue, moduli, treewidth_threshold)
+    end
+end
+
+function _presolve_rounds!(model, propagator, postsolver, parity_strategy, remaining_phases,
+        enable_residue, moduli, treewidth_threshold)
     if remaining_phases > 0
         parity_result = parity_presolve!(
             model, propagator, postsolver;
